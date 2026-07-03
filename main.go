@@ -41,23 +41,31 @@ func Listener() {
 	fmt.Printf("Listening. Connect with:\n/ip4/127.0.0.1/tcp/6001/p2p/%s\n", node.ID())
 
 	node.SetStreamHandler("/audio/1.0.0", func(s network.Stream) {
-		defer s.Close()
 
 		// handleStream(s)
-		fmt.Println("Peer connected, starting playback...", s)
+		//
+		go func() {
+			defer s.Close()
+			fmt.Println("Peer connected, starting playback...", s)
 
-		cmd := exec.Command("mpv", "--no-video", "-")
-		cmd.Stdin = s
-		cmd.Stdout = os.Stdout
-		cmd.Stderr = os.Stderr
+			cmd := exec.Command("mpv", "--no-video", "--really-quiet", "--no-input-terminal", "-")
+			cmd.Stdin = s
+			cmd.Stdout = os.Stdout
+			cmd.Stderr = os.Stderr
 
-		if err := cmd.Start(); err != nil {
-			fmt.Println("Failed to start mpv:", err)
-			return
-		}
+			if err := cmd.Start(); err != nil {
+				fmt.Println("Failed to start mpv:", err)
+				return
+			}
 
-		cmd.Wait()
-		fmt.Println("Playback finished.")
+			cmd.Wait()
+			fmt.Println("Playback finished.")
+
+		}()
+	})
+	node.SetStreamHandler("/control/1.0.0", func(s network.Stream) {
+		fmt.Println("control")
+		handleStream(s)
 	})
 }
 
@@ -133,6 +141,14 @@ func Sender(address, audioFile string) {
 		fmt.Println("Playback finished.")
 
 	}()
+
+	controlStream, err := node.NewStream(context.Background(), peerInfo.ID, "/control/1.0.0")
+	if err != nil {
+		fmt.Println("failed to open stream:", err)
+		os.Exit(1)
+	}
+	defer controlStream.Close()
+	handleStream(controlStream)
 	select {}
 }
 
@@ -154,7 +170,7 @@ func handleStream(s network.Stream) {
 			fmt.Print("Peer: ", msg)
 		}
 	}()
-
+	fmt.Println("ready to take input")
 	// main: read from terminal, write to peer
 	writer := bufio.NewWriter(s)
 	scanner := bufio.NewScanner(os.Stdin)
