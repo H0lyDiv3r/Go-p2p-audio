@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
+	"strings"
 	"syscall"
 
 	"github.com/gen2brain/go-mpv"
@@ -29,7 +29,36 @@ func main() {
 	select {}
 }
 
+func openPipe(pipePath string) chan *os.File {
+	pipeCh := make(chan *os.File)
+	go func() {
+		pipe, err := os.OpenFile(pipePath, os.O_WRONLY, os.ModeNamedPipe)
+		if err != nil {
+			fmt.Println("Failed to open pipe:", err)
+			pipeCh <- nil
+			return
+		}
+		pipeCh <- pipe
+	}()
+	return pipeCh
+}
+
 func Listener() {
+	pipePath := "/tmp/audio_pipe_listener"
+
+	syscall.Mkfifo(pipePath, 0600)
+	defer os.Remove(pipePath)
+
+	mpvInstance := mpv.New()
+	mpvInstance.SetOptionString("no-video", "")
+	mpvInstance.Initialize()
+	defer mpvInstance.TerminateDestroy()
+
+	mpvInstance.Command([]string{"loadfile", pipePath})
+
+	// start opening pipe in background while we set up the node
+	pipeCh := openPipe(pipePath)
+
 	node, err := libp2p.New(
 		libp2p.ListenAddrStrings("/ip4/127.0.0.1/tcp/6001"),
 	)
@@ -37,62 +66,45 @@ func Listener() {
 		fmt.Println("Failed to create node:", err)
 		os.Exit(1)
 	}
-
 	fmt.Printf("Listening. Connect with:\n/ip4/127.0.0.1/tcp/6001/p2p/%s\n", node.ID())
 
-	node.SetStreamHandler("/audio/1.0.0", func(s network.Stream) {
-
-		// handleStream(s)
-		//
-		go func() {
-			defer s.Close()
-			fmt.Println("Peer connected, starting playback...", s)
-
-			cmd := exec.Command("mpv", "--no-video", "--really-quiet", "--no-input-terminal", "-")
-			cmd.Stdin = s
-			cmd.Stdout = os.Stdout
-			cmd.Stderr = os.Stderr
-
-			if err := cmd.Start(); err != nil {
-				fmt.Println("Failed to start mpv:", err)
-				return
-			}
-
-			cmd.Wait()
-			fmt.Println("Playback finished.")
-
-		}()
-	})
-	node.SetStreamHandler("/control/1.0.0", func(s network.Stream) {
-		fmt.Println("control")
-		handleStream(s)
-	})
-}
-
-func Sender(address, audioFile string) {
-
-	pipePath := "/tmp/audio_pipe"
-
-	// create named pipe
-	syscall.Mkfifo(pipePath, 0600)
-	fmt.Println("created a named pipe")
-	defer os.Remove(pipePath)
-
-	mpvInstance := mpv.New()
-	mpvInstance.Initialize()
-	mpvInstance.SetOptionString("no-video", "")
-	defer mpvInstance.TerminateDestroy()
-	fmt.Println("mpv instantiated")
-
-	// tell mpv to read from the named pipe
-	mpvInstance.Command([]string{"loadfile", pipePath})
-
-	pipe, err := os.OpenFile(pipePath, os.O_WRONLY, os.ModeNamedPipe)
-	if err != nil {
-		fmt.Println("Failed to open pipe:", err)
+	// now wait for pipe — by this point mpv has likely opened it
+	pipe := <-pipeCh
+	if pipe == nil {
 		return
 	}
 	defer pipe.Close()
+
+	node.SetStreamHandler("/audio/1.0.0", func(s network.Stream) {
+		go func() {
+			defer s.Close()
+			io.Copy(pipe, s)
+		}()
+	})
+
+	node.SetStreamHandler("/control/1.0.0", func(s network.Stream) {
+		fmt.Println("Control stream opened")
+		handleStream(s, mpvInstance)
+	})
+
+	select {}
+}
+
+func Sender(address, audioFile string) {
+	pipePath := "/tmp/audio_pipe_sender"
+
+	syscall.Mkfifo(pipePath, 0600)
+	defer os.Remove(pipePath)
+
+	mpvInstance := mpv.New()
+	mpvInstance.SetOptionString("no-video", "")
+	mpvInstance.Initialize()
+	defer mpvInstance.TerminateDestroy()
+
+	mpvInstance.Command([]string{"loadfile", pipePath})
+
+	// start opening pipe in background while we set up the node
+	pipeCh := openPipe(pipePath)
 
 	f, err := os.Open(audioFile)
 	if err != nil {
@@ -124,35 +136,39 @@ func Sender(address, audioFile string) {
 		os.Exit(1)
 	}
 
-	stream, err := node.NewStream(context.Background(), peerInfo.ID, "/audio/1.0.0")
+	audioStream, err := node.NewStream(context.Background(), peerInfo.ID, "/audio/1.0.0")
 	if err != nil {
-		fmt.Println("Failed to open stream:", err)
+		fmt.Println("Failed to open audio stream:", err)
 		os.Exit(1)
 	}
-	defer stream.Close()
+	defer audioStream.Close()
+
+	// now wait for pipe — by this point mpv has likely opened it
+	pipe := <-pipeCh
+	if pipe == nil {
+		return
+	}
+	defer pipe.Close()
 
 	fmt.Println("Streaming", audioFile, "to peer and playing locally...")
-	// handleStream(stream)
 
 	go func() {
-		// TeeReader: reads from file, writes to stream, passes through to mpv
-		tee := io.TeeReader(f, stream)
+		tee := io.TeeReader(f, audioStream)
 		io.Copy(pipe, tee)
 		fmt.Println("Playback finished.")
-
 	}()
 
 	controlStream, err := node.NewStream(context.Background(), peerInfo.ID, "/control/1.0.0")
 	if err != nil {
-		fmt.Println("failed to open stream:", err)
+		fmt.Println("Failed to open control stream:", err)
 		os.Exit(1)
 	}
 	defer controlStream.Close()
-	handleStream(controlStream)
-	select {}
+
+	handleStream(controlStream, mpvInstance)
 }
 
-func handleStream(s network.Stream) {
+func handleStream(s network.Stream, m *mpv.Mpv) {
 	fmt.Println("Stream opened")
 
 	// goroutine: read from peer, print to terminal
@@ -167,15 +183,35 @@ func handleStream(s network.Stream) {
 				fmt.Println("Peer disconnected")
 				return
 			}
-			fmt.Print("Peer: ", msg)
+
+			inst := strings.TrimSpace(msg)
+			switch inst {
+			case "pause":
+				m.SetProperty("pause", mpv.FormatFlag, true)
+			case "play":
+				m.SetProperty("pause", mpv.FormatFlag, false)
+			default:
+				fmt.Print("Peer: ", msg)
+			}
 		}
 	}()
-	fmt.Println("ready to take input")
-	// main: read from terminal, write to peer
+
+	fmt.Println("Ready to take input")
+
+	// read from terminal, write to peer
 	writer := bufio.NewWriter(s)
 	scanner := bufio.NewScanner(os.Stdin)
 	for scanner.Scan() {
 		line := scanner.Text()
+
+		switch line {
+		case "pause":
+			m.SetProperty("pause", mpv.FormatFlag, true)
+		case "play":
+			m.SetProperty("pause", mpv.FormatFlag, false)
+		default:
+			fmt.Print("Peer: ")
+		}
 		writer.WriteString(line + "\n")
 		writer.Flush()
 	}
