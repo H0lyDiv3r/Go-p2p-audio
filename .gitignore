@@ -1,0 +1,24 @@
+# Dependencies
+**/node_modules/
+
+# Build output
+build/bin/
+frontend/dist/
+
+# Go binary
+myproject
+myproject.exe
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Environment
+.env
+.env.local
