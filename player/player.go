@@ -1,0 +1,483 @@
+package player
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+
+	"github.com/gen2brain/go-mpv"
+	"github.com/wailsapp/wails/v2/pkg/runtime"
+)
+
+type Player struct {
+	ctx       context.Context
+	mpv       *mpv.Mpv
+	execQueue chan Command
+}
+
+type PlayerStatus struct {
+	Paused   any `json:"paused"`
+	Position any `json:"position"`
+	Duration any `json:"duration"`
+	Volume   any `json:"volume"`
+	Muted    any `json:"muted"`
+	Speed    any `json:"speed"`
+}
+
+type ReturnType struct {
+	Data interface{} `json:"data"`
+}
+
+type Command struct {
+	Fn         func() (any, error)
+	ReturnChan chan interface{}
+	ErrChan    chan error
+}
+
+var PlayerInstance *Player
+
+func MPV() *Player {
+	PlayerInstance = &Player{}
+	return PlayerInstance
+}
+
+func (p *Player) StartUp(ctx context.Context) {
+	p.ctx = ctx
+	mpvInstance := mpv.New()
+	p.execQueue = make(chan Command, 20)
+
+	p.mpv = mpvInstance
+	if err := p.mpv.Initialize(); err != nil {
+		return
+	}
+	eventLoopReady := make(chan struct{})
+	go p.EventLoop(eventLoopReady)
+
+	<-eventLoopReady
+
+	_, _ = p.execute(
+		func() (any, error) {
+			_ = p.mpv.SetProperty("vid", mpv.FormatFlag, false)
+			_ = p.mpv.RequestEvent(mpv.EventFileLoaded, true)
+			_ = p.mpv.RequestEvent(mpv.EventEnd, true)
+			_ = p.mpv.RequestEvent(mpv.EventPlaybackRestart, true)
+			return nil, nil
+		},
+	)
+}
+
+func (p *Player) execute(fn func() (any, error)) (any, error) {
+	returnChan := make(chan interface{})
+	errChan := make(chan error)
+
+	p.execQueue <- Command{
+		Fn:         fn,
+		ReturnChan: returnChan,
+		ErrChan:    errChan,
+	}
+	return <-returnChan, <-errChan
+}
+
+func (p *Player) EventLoop(eventLoopReady chan struct{}) {
+	close(eventLoopReady)
+
+	for {
+
+		select {
+		case <-p.ctx.Done():
+			fmt.Print("terminating and destroying")
+			p.mpv.TerminateDestroy()
+			return
+
+		case cmd := <-p.execQueue:
+			result, err := cmd.Fn()
+			cmd.ReturnChan <- result
+			cmd.ErrChan <- err
+
+		default:
+			ev := p.mpv.WaitEvent(0)
+			if ev == nil {
+				continue
+			}
+			if ev.EventID == mpv.EventQueueOverflow {
+				log.Println("Event queue overflow detected! Clearing or slowing down event processing.")
+			}
+			switch ev.EventID {
+			case mpv.EventEnd:
+				end := ev.EndFile()
+				if end.Reason == mpv.EndFileEOF {
+					runtime.EventsEmit(p.ctx, "MPV:END", struct {
+						Reason  string `json:"reason"`
+						Message string `json:"message"`
+					}{
+						Reason:  "eof",
+						Message: "end of file reached",
+					})
+				} else {
+					runtime.EventsEmit(p.ctx, "MPV:END", struct {
+						Reason  string `json:"reason"`
+						Message string `json:"message"`
+					}{
+						Message: "unknown",
+					})
+				}
+			case mpv.EventFileLoaded:
+
+				go p.GetMetadata()
+				runtime.EventsEmit(p.ctx, "MPV:FILE_LOADED", struct{}{})
+
+			}
+		}
+	}
+}
+
+func (p *Player) LoadMusic(url string, paused bool) (*ReturnType, error) {
+
+	runtime.EventsEmit(p.ctx, "MPV:END", struct {
+		Reason  string `json:"reason"`
+		Message string `json:"message"`
+	}{Reason: "restarting", Message: "restarting file"})
+	_, err := p.execute(
+		func() (any, error) {
+			err := p.mpv.SetProperty("pause", mpv.FormatFlag, paused)
+			if err != nil {
+				return nil, err
+			}
+			return nil, p.mpv.Command([]string{"loadfile", url})
+		},
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load audio: %w", err)
+	}
+
+	return &ReturnType{Data: struct {
+		Loaded bool `json:"loaded"`
+	}{Loaded: true}}, err
+}
+
+func (p *Player) GetMetadata() (*ReturnType, error) {
+	type Metadata struct {
+		Title       string `json:"title"`
+		Artist      string `json:"artist"`
+		Album       string `json:"album"`
+		TrackNumber int    `json:"track_number"`
+		Duration    int    `json:"duration"`
+	}
+
+	data, err := p.execute(
+		func() (any, error) {
+			data, err := p.mpv.GetProperty("metadata", mpv.FormatString)
+			if err != nil {
+				return nil, err
+			}
+			return data, nil
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	var result Metadata
+	err = json.Unmarshal([]byte(data.(string)), &result)
+	if err != nil {
+		return nil, err
+	}
+
+	return &ReturnType{Data: struct {
+		MetaData interface{} `json:"metadata"`
+	}{MetaData: result}}, nil
+}
+
+func (p *Player) TogglePlay() (*ReturnType, error) {
+
+	data, err := p.execute(func() (any, error) {
+		if err := p.mpv.Command([]string{"cycle", "pause"}); err != nil {
+			return nil, fmt.Errorf("failed to pause/play: %w", err)
+		}
+		paused, _ := p.mpv.GetProperty("pause", mpv.FormatFlag)
+		val, _ := p.mpv.GetProperty("time-pos", mpv.FormatDouble)
+
+		var pausedVal bool
+		if paused != nil {
+			pausedVal = paused.(bool)
+		}
+
+		var position float64
+		if val != nil {
+			position = val.(float64)
+		}
+
+		return struct {
+			Paused   bool    `json:"paused"`
+			Position float64 `json:"position"`
+		}{Paused: pausedVal, Position: position}, nil
+	})
+
+	if err != nil {
+		return nil, err
+	}
+
+	result, ok := data.(struct {
+		Paused   bool    `json:"paused"`
+		Position float64 `json:"position"`
+	})
+	if !ok {
+		return nil, fmt.Errorf("invalid type assertion in TogglePlay")
+	}
+
+	return &ReturnType{Data: struct {
+		Paused   bool    `json:"paused"`
+		Position float64 `json:"position"`
+	}{Paused: result.Paused, Position: result.Position},
+	}, nil
+}
+
+func (p *Player) ToggleMute() (*ReturnType, error) {
+
+	data, err := p.execute(func() (any, error) {
+		if err := p.mpv.Command([]string{"cycle", "mute"}); err != nil {
+			return nil, fmt.Errorf("failed to mute/unmute: %w", err)
+		}
+		isMuted, _ := p.mpv.GetProperty("mute", mpv.FormatFlag)
+
+		var muteVal bool
+		if isMuted != nil {
+			muteVal = isMuted.(bool)
+		}
+
+		return struct {
+			Muted bool `json:"muted"`
+		}{Muted: muteVal}, nil
+	})
+
+	if err != nil {
+		return nil, err
+	}
+
+	result, ok := data.(struct {
+		Muted bool `json:"muted"`
+	})
+	if !ok {
+		return nil, fmt.Errorf("invalid type assertion in ToggleMute")
+	}
+
+	return &ReturnType{Data: struct {
+		Muted bool `json:"muted"`
+	}{Muted: result.Muted}}, err
+}
+
+func (p *Player) SetSpeed(speed float64) (*ReturnType, error) {
+	data, err := p.execute(
+		func() (any, error) {
+
+			if err := p.mpv.SetProperty("speed", mpv.FormatDouble, speed); err != nil {
+				return nil, fmt.Errorf("failed to set playback speed: %w", err)
+			}
+			val, _ := p.mpv.GetProperty("speed", mpv.FormatDouble)
+
+			var speedVal float64
+			if val != nil {
+				speedVal = val.(float64)
+			}
+
+			return struct {
+				Speed float64 `json:"speed"`
+			}{Speed: speedVal}, nil
+		},
+	)
+
+	if err != nil {
+		return nil, err
+	}
+
+	result, ok := data.(struct {
+		Speed float64 `json:"speed"`
+	})
+	if !ok {
+		return nil, fmt.Errorf("invalid type assertion in SetSpeed")
+	}
+
+	return &ReturnType{Data: struct {
+		Speed float64 `json:"speed"`
+	}{Speed: result.Speed}}, err
+}
+
+func (p *Player) SetPosition(position float64) (*ReturnType, error) {
+	_, err := p.execute(
+		func() (any, error) {
+
+			if err := p.mpv.SetProperty("time-pos", mpv.FormatDouble, position); err != nil {
+				return nil, fmt.Errorf("failed to set playback position: %w", err)
+			}
+			return nil, nil
+		},
+	)
+	return nil, err
+}
+
+func (p *Player) GetPosition() (*ReturnType, error) {
+	data, err := p.execute(
+		func() (any, error) {
+			val, err := p.mpv.GetProperty("time-pos", mpv.FormatDouble)
+
+			var position float64
+			if val != nil {
+				position = val.(float64)
+			}
+
+			return struct {
+				Position float64 `json:"position"`
+			}{Position: position}, err
+		},
+	)
+
+	if err != nil {
+		return nil, err
+	}
+
+	result, ok := data.(struct {
+		Position float64 `json:"position"`
+	})
+	if !ok {
+		return nil, fmt.Errorf("invalid type assertion in GetPosition")
+	}
+
+	return &ReturnType{Data: struct {
+		Position float64 `json:"position"`
+	}{Position: result.Position}}, err
+}
+
+func (p *Player) SetVolume(volume int) (*ReturnType, error) {
+	data, err := p.execute(
+		func() (any, error) {
+
+			if err := p.mpv.SetProperty("volume", mpv.FormatInt64, int64(volume)); err != nil {
+				return nil, fmt.Errorf("failed to set volume: %w", err)
+			}
+			val, _ := p.mpv.GetProperty("volume", mpv.FormatInt64)
+
+			var volumeVal int64
+			if val != nil {
+				volumeVal = val.(int64)
+			}
+
+			return struct {
+				Volume int64 `json:"volume"`
+			}{Volume: volumeVal}, nil
+		},
+	)
+
+	if err != nil {
+		return nil, err
+	}
+
+	result, ok := data.(struct {
+		Volume int64 `json:"volume"`
+	})
+	if !ok {
+		return nil, fmt.Errorf("invalid type assertion in SetVolume")
+	}
+
+	return &ReturnType{Data: struct {
+		Volume int64 `json:"volume"`
+	}{Volume: result.Volume}}, err
+}
+
+func (p *Player) GetStatus() (*ReturnType, error) {
+	data, err := p.execute(
+		func() (any, error) {
+			var status PlayerStatus
+
+			paused, _ := p.mpv.GetProperty("pause", mpv.FormatFlag)
+			status.Paused = paused
+
+			position, _ := p.mpv.GetProperty("time-pos", mpv.FormatDouble)
+			status.Position = position
+
+			duration, _ := p.mpv.GetProperty("duration", mpv.FormatDouble)
+			status.Duration = duration
+
+			volume, _ := p.mpv.GetProperty("volume", mpv.FormatInt64)
+			status.Volume = volume
+
+			isMuted, _ := p.mpv.GetProperty("mute", mpv.FormatFlag)
+			status.Muted = isMuted
+
+			speed, _ := p.mpv.GetProperty("speed", mpv.FormatInt64)
+			status.Speed = speed
+
+			return status, nil
+		},
+	)
+
+	if err != nil {
+		return nil, err
+	}
+
+	result := data.(PlayerStatus)
+	return &ReturnType{Data: result}, nil
+}
+
+func (p *Player) SetPlayerStats(playerStatus PlayerStatus) (*ReturnType, error) {
+	data, err := p.execute(func() (any, error) {
+		res := PlayerStatus{}
+
+		if playerStatus.Paused != nil {
+			if err := p.mpv.SetProperty("pause", mpv.FormatFlag, playerStatus.Paused.(bool)); err != nil {
+				return nil, err
+			}
+			res.Paused = playerStatus.Paused
+		}
+
+		if playerStatus.Volume != nil {
+			volume := int64(playerStatus.Volume.(float64))
+			if err := p.mpv.SetProperty("volume", mpv.FormatInt64, volume); err != nil {
+				return nil, err
+			}
+			res.Volume = playerStatus.Volume
+		}
+
+		if playerStatus.Muted != nil {
+			if err := p.mpv.SetProperty("mute", mpv.FormatFlag, playerStatus.Muted.(bool)); err != nil {
+				return nil, err
+			}
+
+			res.Muted = playerStatus.Muted
+		}
+
+		if playerStatus.Speed != nil {
+			if err := p.mpv.SetProperty("speed", mpv.FormatDouble, playerStatus.Speed.(float64)); err != nil {
+				return nil, err
+			}
+			res.Speed = playerStatus.Speed
+		}
+
+		if playerStatus.Position != nil {
+			if err := p.mpv.SetProperty("time-pos", mpv.FormatDouble, playerStatus.Position.(float64)); err != nil {
+				return nil, err
+			}
+			res.Position = playerStatus.Position
+		}
+
+		return res, nil
+	})
+
+	if err != nil || data == nil {
+		return &ReturnType{Data: struct {
+			Updated PlayerStatus `json:"updated"`
+		}{Updated: PlayerStatus{}}}, err
+	}
+
+	return &ReturnType{Data: struct {
+		Updated PlayerStatus `json:"updated"`
+	}{Updated: data.(PlayerStatus)}}, err
+}
+
+func (p *Player) OnShutdown() {
+	if p == nil {
+		return
+	}
+	p.mpv.TerminateDestroy()
+	return
+}

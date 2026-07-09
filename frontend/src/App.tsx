@@ -1,28 +1,17 @@
-import {useState} from 'react';
-import logo from './assets/images/logo-universal.png';
-import './App.css';
-import {Greet} from "../wailsjs/go/main/App";
+import {Player} from './features/player';
+import {StreamPanel} from './features/stream';
 
 function App() {
-    const [resultText, setResultText] = useState("Please enter your name below 👇");
-    const [name, setName] = useState('');
-    const updateName = (e: any) => setName(e.target.value);
-    const updateResultText = (result: string) => setResultText(result);
-
-    function greet() {
-        Greet(name).then(updateResultText);
-    }
-
     return (
-        <div id="App">
-            <img src={logo} id="logo" alt="logo"/>
-            <div id="result" className="result">{resultText}</div>
-            <div id="input" className="input-box">
-                <input id="name" className="input" onChange={updateName} autoComplete="off" name="input" type="text"/>
-                <button className="btn" onClick={greet}>Greet</button>
+        <div id="player" className="flex items-start justify-center gap-8 pt-10 px-8 pb-6 min-h-screen box-border select-none">
+            <div className="flex flex-col items-center gap-5 max-w-[540px] flex-1">
+                <Player/>
+            </div>
+            <div className="pt-12">
+                <StreamPanel/>
             </div>
         </div>
-    )
+    );
 }
 
-export default App
+export default App;
