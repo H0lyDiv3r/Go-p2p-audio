@@ -10,6 +10,10 @@ export function GetMetadata() {
   return window['go']['player']['Player']['GetMetadata']();
 }
 
+export function GetMpvInstance() {
+  return window['go']['player']['Player']['GetMpvInstance']();
+}
+
 export function GetPosition() {
   return window['go']['player']['Player']['GetPosition']();
 }

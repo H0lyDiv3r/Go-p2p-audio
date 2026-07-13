@@ -10,6 +10,14 @@ export function Join(arg1) {
   return window['go']['stream']['Stream']['Join'](arg1);
 }
 
+export function RecieveAudio() {
+  return window['go']['stream']['Stream']['RecieveAudio']();
+}
+
+export function SendAudio(arg1) {
+  return window['go']['stream']['Stream']['SendAudio'](arg1);
+}
+
 export function SendMessage() {
   return window['go']['stream']['Stream']['SendMessage']();
 }

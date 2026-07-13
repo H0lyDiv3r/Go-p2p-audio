@@ -474,6 +474,10 @@ func (p *Player) SetPlayerStats(playerStatus PlayerStatus) (*ReturnType, error) 
 	}{Updated: data.(PlayerStatus)}}, err
 }
 
+func (p *Player) GetMpvInstance() *mpv.Mpv {
+	return p.mpv
+}
+
 func (p *Player) OnShutdown() {
 	if p == nil {
 		return

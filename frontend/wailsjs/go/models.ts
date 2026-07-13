@@ -1,3 +1,20 @@
+export namespace mpv {
+	
+	export class Mpv {
+	
+	
+	    static createFrom(source: any = {}) {
+	        return new Mpv(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	
+	    }
+	}
+
+}
+
 export namespace player {
 	
 	export class PlayerStatus {

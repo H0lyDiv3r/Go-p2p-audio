@@ -3,8 +3,12 @@ package stream
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"os"
+	"p2p-mpv/player"
+	"syscall"
 
 	"github.com/libp2p/go-libp2p"
 	"github.com/libp2p/go-libp2p/core/host"
@@ -18,6 +22,11 @@ type Stream struct {
 	node     host.Host
 	guestIDs peer.ID
 	hostID   peer.ID
+}
+
+type Control struct {
+	Action  string
+	Payload interface{}
 }
 
 func NewStream() *Stream {
@@ -55,11 +64,22 @@ func (s *Stream) Host() error {
 		fmt.Println("Total guests:", len(s.guestIDs))
 	})
 
+	//control and audio streams will go here
 	s.node.SetStreamHandler("/chat/1.0.0", func(stream network.Stream) {
 		defer stream.Close()
 		reader := bufio.NewReader(stream)
 		msg, _ := reader.ReadString('\n')
 		fmt.Println("Guest says:", msg)
+	})
+
+	s.node.SetStreamHandler("/control/1.0.0", func(s network.Stream) {
+		defer s.Close()
+		var action Control
+		err := json.NewDecoder(s).Decode(&action)
+		if err != nil {
+			fmt.Errorf("failed to decode control signal: %v", err)
+		}
+		fmt.Println(action)
 	})
 
 	return nil
@@ -140,12 +160,50 @@ func (s *Stream) Join(a string) error {
 	}
 	knock.Close()
 
+	pipePath := "/tmp/mpv_listen_pipe"
+
+	syscall.Mkfifo(pipePath, 0600)
+	defer os.Remove(pipePath)
+
+	player.PlayerInstance.LoadMusic(pipePath, false)
+
+	pipeCh := openPipe(pipePath)
+
+	pipe := <-pipeCh
+	if pipe == nil {
+		return fmt.Errorf("there is an error here cant open pipe")
+	}
+	defer pipe.Close()
+
 	s.node.SetStreamHandler("/chat/1.0.0", func(stream network.Stream) {
 		defer stream.Close()
 		reader := bufio.NewReader(stream)
 		msg, _ := reader.ReadString('\n')
 		fmt.Println("Guest says:", msg)
 	})
+
+	s.node.SetStreamHandler("/control/1.0.0", func(s network.Stream) {
+		defer s.Close()
+
+		var control Control
+		err := json.NewDecoder(s).Decode(&control)
+		if err != nil {
+			fmt.Errorf("there has been an error decoding: %v", err)
+		}
+
+		fmt.Println("decoded control", control)
+
+	})
+
+	s.node.SetStreamHandler("/audio/1.0.0", func(s network.Stream) {
+		go func() {
+			defer s.Close()
+			io.Copy(pipe, s)
+		}()
+	})
+
+	// open the pipe in the background
+
 	return nil
 	// node, err := libp2p.New()
 	// if err != nil {
@@ -206,11 +264,84 @@ func (s *Stream) SendMessage() {
 		fmt.Println("SendMessage: no peer to send to")
 		return
 	}
-	stream, err := s.node.NewStream(s.ctx, target, "/chat/1.0.0")
+	stream, err := s.node.NewStream(s.ctx, target, "/control/1.0.0")
 	if err != nil {
 		fmt.Println("SendMessage error:", err)
 		return
 	}
 	defer stream.Close()
-	stream.Write([]byte("here is a message" + "\n"))
+
+	signal := Control{
+		Action:  "pause",
+		Payload: "pay up b word",
+	}
+
+	fmt.Println("excuse me im about to send a signal", signal)
+
+	sig, err := json.Marshal(signal)
+	if err != nil {
+		fmt.Errorf("there has been an issue marshalling: %v", err)
+	}
+
+	stream.Write(sig)
+}
+
+func (s *Stream) SendAudio(url string) {
+
+	f, err := os.Open(url)
+	if err != nil {
+		fmt.Println("Failed to open audio file:", err)
+		os.Exit(1)
+	}
+	defer f.Close()
+
+	//create pipe file for audio
+	pipePath := "/tmp/mpv_send_pipe"
+	syscall.Mkfifo(pipePath, 0600)
+	defer os.Remove(pipePath)
+
+	// pipeCh := openPipe(pipePath)
+	audioStream, err := s.node.NewStream(s.ctx, s.guestIDs, "/audio/1.0.0")
+	if err != nil {
+		fmt.Errorf("error starting an audio stream: %v", err)
+	}
+
+	defer audioStream.Close()
+
+	// wait for pipe.
+
+	player.PlayerInstance.LoadMusic(pipePath, false)
+
+	pipeCh := openPipe(pipePath)
+
+	pipe := <-pipeCh
+	if pipe == nil {
+		return
+	}
+
+	defer pipe.Close()
+
+	// start sending audio
+	go func() {
+		tee := io.TeeReader(f, audioStream)
+		io.Copy(pipe, tee)
+		fmt.Println("playback finished")
+	}()
+
+}
+
+func (s *Stream) RecieveAudio() {
+	pipePath := "/tmp/mpv_listen_pipe"
+
+	syscall.Mkfifo(pipePath, 0600)
+	defer os.Remove(pipePath)
+
+	// open the pipe in the background
+	pipeCh := openPipe(pipePath)
+
+	pipe := <-pipeCh
+	if pipe == nil {
+		return
+	}
+	defer pipe.Close()
 }
