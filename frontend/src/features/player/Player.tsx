@@ -16,7 +16,11 @@ import {VolumeControl} from './VolumeControl';
 import {SpeedControl} from './SpeedControl';
 import {FileInput} from './FileInput';
 
-export function Player() {
+interface PlayerProps {
+    onFileLoad: (path: string) => void;
+}
+
+export function Player({onFileLoad}: PlayerProps) {
     const [paused, setPaused] = useState(true);
     const [position, setPos] = useState(0);
     const [duration, setDuration] = useState(0);
@@ -77,6 +81,7 @@ export function Player() {
 
     function handleLoadFile(path: string) {
         setCurrentFile(path);
+        onFileLoad(path);
         setPos(0);
         setDuration(0);
         setPaused(false);

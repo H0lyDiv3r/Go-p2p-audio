@@ -6,8 +6,6 @@ export function Host():Promise<void>;
 
 export function Join(arg1:string):Promise<void>;
 
-export function RecieveAudio():Promise<void>;
-
 export function SendAudio(arg1:string):Promise<void>;
 
 export function SendMessage():Promise<void>;

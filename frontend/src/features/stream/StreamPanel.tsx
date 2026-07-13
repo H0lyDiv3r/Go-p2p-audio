@@ -1,7 +1,11 @@
 import {useState} from 'react';
-import {Host, Join, SendMessage} from '../../../wailsjs/go/stream/Stream';
+import {Host, Join, SendMessage, SendAudio} from '../../../wailsjs/go/stream/Stream';
 
-export function StreamPanel() {
+interface StreamPanelProps {
+    fileToSend?: string;
+}
+
+export function StreamPanel({fileToSend}: StreamPanelProps) {
     const [address, setAddress] = useState('');
 
     function handleHost() {
@@ -12,6 +16,12 @@ export function StreamPanel() {
         const addr = address.trim();
         if (!addr) return;
         Join(addr);
+    }
+
+    function handleSendAudio() {
+        if (fileToSend) {
+            SendAudio(fileToSend);
+        }
     }
 
     return (
@@ -31,6 +41,10 @@ export function StreamPanel() {
             </div>
             <button onClick={SendMessage}
                     className="rounded bg-accent text-background text-[13px] font-semibold py-[7px] px-4 cursor-pointer transition-colors duration-150 hover:bg-accent-hover">Send</button>
+            <button onClick={handleSendAudio}
+                    className="rounded bg-accent text-background text-[13px] font-semibold py-[7px] px-4 cursor-pointer transition-colors duration-150 hover:bg-accent-hover">
+                Send Audio {fileToSend ? '📁' : '🚫'}
+            </button>
         </div>
     );
 }
