@@ -250,7 +250,9 @@ func (s *Stream) SendAudio(url string) {
 
 	// wait for pipe.
 	pipeCh := openPipe(pipePath)
-	player.PlayerInstance.LoadMusic(pipePath, false)
+	if _, err := player.PlayerInstance.LoadMusic(pipePath, false); err != nil {
+		fmt.Println("failed to open pipe", err)
+	}
 	pipe := <-pipeCh
 	if pipe == nil {
 		return

@@ -1,140 +1,248 @@
-import {useState, useEffect, useRef} from 'react';
+import { useState, useEffect, useRef } from "react";
+import { Box, Text, VStack } from "@chakra-ui/react";
 import {
-    LoadMusic,
-    TogglePlay,
-    ToggleMute,
-    GetMetadata,
-    SetPosition,
-    SetSpeed,
-} from '../../../wailsjs/go/player/Player';
-import {EventsOn, EventsOff, OnFileDrop} from '../../../wailsjs/runtime/runtime';
-import {SPEED_PRESETS} from './utils';
-import {TrackInfo} from './TrackInfo';
-import {ProgressBar} from './ProgressBar';
-import {Controls} from './Controls';
-import {VolumeControl} from './VolumeControl';
-import {SpeedControl} from './SpeedControl';
-import {FileInput} from './FileInput';
+  LoadMusic,
+  TogglePlay,
+  ToggleMute,
+  GetMetadata,
+} from "../../../wailsjs/go/player/Player";
+import {
+  EventsOn,
+  EventsOff,
+  OnFileDrop,
+} from "../../../wailsjs/runtime/runtime";
+
+import Controls from "../../components/controls/Controls";
+import TimeLine from "../../components/controls/TimeLine";
+import VolumeControl from "../../components/controls/VolumeControl";
+import PlaybackRateControl from "../../components/controls/PlaybackRateControl";
+import { FileInput } from "./FileInput";
+import { getNeutral } from "@/utils";
 
 interface PlayerProps {
-    onFileLoad: (path: string) => void;
+  onFileLoad: (path: string) => void;
 }
 
-export function Player({onFileLoad}: PlayerProps) {
-    const [paused, setPaused] = useState(true);
-    const [position, setPos] = useState(0);
-    const [duration, setDuration] = useState(0);
-    const [volume, setVol] = useState(100);
-    const [muted, setMuted] = useState(false);
-    const [speed, setSpd] = useState(1);
-    const [title, setTitle] = useState('');
-    const [artist, setArtist] = useState('');
-    const [currentFile, setCurrentFile] = useState('');
-    const lastTickRef = useRef<number>(Date.now());
+export function Player({ onFileLoad }: PlayerProps) {
+  const [paused, setPaused] = useState(true);
+  const [position, setPos] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [volume, setVol] = useState(100);
+  const [muted, setMuted] = useState(false);
+  const [speed, setSpd] = useState(1);
+  const [title, setTitle] = useState("");
+  const [artist, setArtist] = useState("");
+  const [currentFile, setCurrentFile] = useState("");
+  const [loaded, setLoaded] = useState(false);
+  const [loop, setLoop] = useState(0);
+  const [shuffle, setShuffle] = useState(false);
+  const lastTickRef = useRef<number>(Date.now());
 
-    useEffect(() => {
-        if (paused) return;
-        const id = setInterval(() => {
-            const now = Date.now();
-            const delta = ((now - lastTickRef.current) / 1000) * speed;
-            lastTickRef.current = now;
-            setPos(prev => prev + delta);
-        }, 250);
-        return () => clearInterval(id);
-    }, [paused, speed]);
+  // Optimistic position ticker (client-side, scaled by speed).
+  useEffect(() => {
+    if (paused) return;
+    const id = setInterval(() => {
+      const now = Date.now();
+      const delta = ((now - lastTickRef.current) / 1000) * speed;
+      lastTickRef.current = now;
+      setPos((prev) => prev + delta);
+    }, 250);
+    return () => clearInterval(id);
+  }, [paused, speed]);
 
-    useEffect(() => {
-        EventsOn('MPV:FILE_LOADED', async () => {
-            try {
-                const meta = await GetMetadata();
-                const md = meta.data?.metadata;
-                if (md) {
-                    setTitle(md.title || '');
-                    setArtist(md.artist || '');
-                    if (md.duration !== null && md.duration !== undefined) {
-                        setDuration(Number(md.duration));
-                    }
-                }
-            } catch (_) {}
-        });
+  useEffect(() => {
+    EventsOn("MPV:FILE_LOADED", async () => {
+      setLoaded(true);
+      try {
+        const meta = await GetMetadata();
+        const md = meta.data?.metadata;
+        if (md) {
+          setTitle(md.title || "");
+          setArtist(md.artist || "");
+          if (md.duration !== null && md.duration !== undefined) {
+            setDuration(Number(md.duration));
+          }
+        }
+      } catch (_) {}
+    });
 
-        EventsOn('MPV:END', (data: any) => {
-            if (data?.reason === 'eof') {
-                setPos(0);
-                setPaused(true);
-            }
-        });
-
-        return () => {
-            EventsOff('MPV:FILE_LOADED');
-            EventsOff('MPV:END');
-        };
-    }, []);
-
-    useEffect(() => {
-        OnFileDrop((_x: number, _y: number, paths: string[]) => {
-            if (paths.length > 0) {
-                handleLoadFile(paths[0]);
-            }
-        }, true);
-    }, []);
-
-    function handleLoadFile(path: string) {
-        setCurrentFile(path);
-        onFileLoad(path);
+    EventsOn("MPV:END", (data: any) => {
+      if (data?.reason === "eof") {
         setPos(0);
-        setDuration(0);
-        setPaused(false);
-        lastTickRef.current = Date.now();
-        LoadMusic(path, false);
-    }
+        setPaused(true);
+      }
+    });
 
-    async function handleTogglePlay() {
-        try {
-            const r = await TogglePlay();
-            const d = r.data;
-            setPaused(d.paused);
-            setPos(d.position);
-            lastTickRef.current = Date.now();
-        } catch (_) {}
-    }
+    return () => {
+      EventsOff("MPV:FILE_LOADED");
+      EventsOff("MPV:END");
+    };
+  }, []);
 
-    async function handleToggleMute() {
-        try {
-            const r = await ToggleMute();
-            setMuted(r.data.muted);
-        } catch (_) {}
-    }
+  useEffect(() => {
+    OnFileDrop((_x: number, _y: number, paths: string[]) => {
+      if (paths.length > 0) {
+        handleLoadFile(paths[0]);
+      }
+    }, true);
+  }, []);
 
-    function handleVolumeChange(v: number) {
-        setVol(v);
-    }
+  function handleLoadFile(path: string) {
+    setCurrentFile(path);
+    onFileLoad(path);
+    setPos(0);
+    setDuration(0);
+    setPaused(false);
+    lastTickRef.current = Date.now();
+    LoadMusic(path, false);
+  }
 
-    function handleSpeedChange(s: number) {
-        setSpd(s);
-        SetSpeed(s);
-    }
+  async function handleTogglePlay() {
+    try {
+      const r = await TogglePlay();
+      const d = r.data;
+      setPaused(d.paused);
+      setPos(d.position);
+      lastTickRef.current = Date.now();
+    } catch (_) {}
+  }
 
-    function handleSeek(pos: number) {
-        setPos(pos);
-        lastTickRef.current = Date.now();
-        SetPosition(pos);
-    }
+  async function handleToggleMute() {
+    try {
+      const r = await ToggleMute();
+      setMuted(r.data.muted);
+    } catch (_) {}
+  }
 
-    const displayTitle = title || currentFile.split('/').pop()?.split('\\').pop() || 'No track';
-    const displayArtist = artist || 'Unknown artist';
+  function handleVolume(v: number) {
+    setVol(v);
+  }
 
-    return (
-        <>
-            <TrackInfo title={displayTitle} artist={displayArtist}/>
-            <ProgressBar position={position} duration={duration} onSeek={handleSeek}/>
+  function handleSpeed(s: number) {
+    setSpd(s);
+  }
+
+  function handleToggleLoop() {
+    setLoop((l) => (l + 1) % 3);
+  }
+
+  function handleToggleShuffle() {
+    setShuffle((s) => !s);
+  }
+
+  function handleSeek(pos: number) {
+    setPos(pos);
+    lastTickRef.current = Date.now();
+  }
+
+  const displayTitle =
+    title ||
+    currentFile.split("/").pop()?.split("\\").pop() ||
+    "unknown";
+  const displayArtist = artist || "unknown";
+
+  return (
+    <VStack gap={3} align="stretch" w="100%">
+      {/* Load audio input */}
+      <FileInput onLoad={handleLoadFile} />
+
+      {/* Player bar */}
+      <Box
+        bgImage={"./musicLiner.svg"}
+        bgSize={"cover"}
+        bgPos={"left"}
+        width={"100%"}
+        display={"flex"}
+        height={"6rem"}
+        boxShadow={"0px 0px 12px rgba(0, 0, 0, 0.2)"}
+        borderTop={"2px solid"}
+        borderColor={getNeutral("dark", 700)}
+      >
+        <Box
+          backdropFilter={"auto"}
+          backdropBlur={"1px"}
+          width={"100%"}
+          height={"100%"}
+          display={"flex"}
+          alignItems={"center"}
+        >
+          {/* Left — title / artist only */}
+          <Box
+            maxWidth={"30%"}
+            minW={"30%"}
+            height={"100%"}
+            display={"flex"}
+            alignItems={"center"}
+            color={getNeutral("dark", 100)}
+          >
+            <Box
+              display={"flex"}
+              flexDir={"column"}
+              justifyContent={"center"}
+              overflow={"hidden"}
+              mr={"6px"}
+              ml={"6px"}
+            >
+              <Box textAlign={"left"}>
+                <Text fontSize={"md"} whiteSpace={"nowrap"}>
+                  {displayTitle}
+                </Text>
+                <Text
+                  fontSize={"sm"}
+                  color={getNeutral("dark", 300)}
+                  whiteSpace={"nowrap"}
+                >
+                  {displayArtist}
+                </Text>
+              </Box>
+            </Box>
+          </Box>
+
+          {/* Center — controls + timeline */}
+          <Box
+            width={"40%"}
+            display={"flex"}
+            flexDir={"column"}
+            justifyContent={"center"}
+          >
             <Controls
-                paused={paused} muted={muted}
-                onTogglePlay={handleTogglePlay} onToggleMute={handleToggleMute}
+              paused={paused}
+              loaded={loaded}
+              loop={loop}
+              shuffle={shuffle}
+              onTogglePlay={handleTogglePlay}
+              onToggleLoop={handleToggleLoop}
+              onToggleShuffle={handleToggleShuffle}
             />
-            <VolumeControl volume={volume} onVolumeChange={handleVolumeChange}/>
-            <SpeedControl speed={speed} presets={SPEED_PRESETS} onSpeedChange={handleSpeedChange}/>
-            <FileInput onLoad={handleLoadFile}/>
-        </>
-    );
+            <TimeLine
+              position={position}
+              duration={duration}
+              onPositionChange={handleSeek}
+            />
+          </Box>
+
+          {/* Right — playback rate + volume */}
+          <Box
+            width={"30%"}
+            height={"100%"}
+            display={"flex"}
+            alignItems={"center"}
+            justifyContent={"center"}
+            px={"6px"}
+            overflow={"hidden"}
+            gap={2}
+          >
+            <PlaybackRateControl small={false} speed={speed} onSpeed={handleSpeed} />
+            <VolumeControl
+              small
+              volume={volume}
+              muted={muted}
+              onVolume={handleVolume}
+              onToggleMute={handleToggleMute}
+            />
+          </Box>
+        </Box>
+      </Box>
+    </VStack>
+  );
 }

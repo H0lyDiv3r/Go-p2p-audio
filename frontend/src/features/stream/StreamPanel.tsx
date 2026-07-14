@@ -1,50 +1,77 @@
-import {useState} from 'react';
-import {Host, Join, SendMessage, SendAudio} from '../../../wailsjs/go/stream/Stream';
+import { useState } from "react";
+import { VStack, Input, Button, Text } from "@chakra-ui/react";
+import { Host, Join, SendMessage, SendAudio } from "../../../wailsjs/go/stream/Stream";
+import { getNeutral } from "@/utils";
 
 interface StreamPanelProps {
-    fileToSend?: string;
+  fileToSend?: string;
 }
 
-export function StreamPanel({fileToSend}: StreamPanelProps) {
-    const [address, setAddress] = useState('');
+export function StreamPanel({ fileToSend }: StreamPanelProps) {
+  const [address, setAddress] = useState("");
 
-    function handleHost() {
-        Host();
+  function handleHost() {
+    Host();
+  }
+
+  function handleJoin() {
+    const addr = address.trim();
+    if (!addr) return;
+    Join(addr);
+  }
+
+  function handleSendAudio() {
+    if (fileToSend) {
+      SendAudio(fileToSend);
     }
+  }
 
-    function handleJoin() {
-        const addr = address.trim();
-        if (!addr) return;
-        Join(addr);
-    }
+  const btnProps = {
+    size: "sm" as const,
+    bg: "brand.500",
+    color: getNeutral("dark", 900),
+    _hover: { bg: "brand.400" },
+  };
 
-    function handleSendAudio() {
-        if (fileToSend) {
-            SendAudio(fileToSend);
-        }
-    }
-
-    return (
-        <div className="flex flex-col gap-2.5">
-            <span className="text-[13px] text-[#7a8090] text-center">Stream</span>
-            <input type="text"
-                   className="w-[280px] border border-white/10 rounded bg-white/5 text-[#d0d0d0] text-[13px] py-[7px] px-2.5 outline-none transition-colors duration-150 focus:border-accent placeholder:text-[#5a6070]"
-                   placeholder="Peer address..."
-                   value={address}
-                   onChange={e => setAddress(e.target.value)}
-                   onKeyDown={e => e.key === 'Enter' && handleJoin()}/>
-            <div className="flex gap-2">
-                <button onClick={handleHost}
-                        className="flex-1 rounded bg-accent text-background text-[13px] font-semibold py-[7px] px-4 cursor-pointer transition-colors duration-150 hover:bg-accent-hover">Host</button>
-                <button onClick={handleJoin}
-                        className="flex-1 rounded bg-accent text-background text-[13px] font-semibold py-[7px] px-4 cursor-pointer transition-colors duration-150 hover:bg-accent-hover">Join</button>
-            </div>
-            <button onClick={SendMessage}
-                    className="rounded bg-accent text-background text-[13px] font-semibold py-[7px] px-4 cursor-pointer transition-colors duration-150 hover:bg-accent-hover">Send</button>
-            <button onClick={handleSendAudio}
-                    className="rounded bg-accent text-background text-[13px] font-semibold py-[7px] px-4 cursor-pointer transition-colors duration-150 hover:bg-accent-hover">
-                Send Audio {fileToSend ? '📁' : '🚫'}
-            </button>
-        </div>
-    );
+  return (
+    <VStack gap={2.5} align="stretch" w="280px">
+      <Text
+        fontSize="13px"
+        color={getNeutral("dark", 300)}
+        textAlign="center"
+      >
+        Stream
+      </Text>
+      <Input
+        size="sm"
+        bg={getNeutral("dark", 800)}
+        border="1px solid"
+        borderColor={getNeutral("dark", 600)}
+        color={getNeutral("dark", 100)}
+        _focus={{
+          borderColor: "brand.500",
+          boxShadow: "none",
+        }}
+        _placeholder={{ color: getNeutral("dark", 500) }}
+        placeholder="Peer address..."
+        value={address}
+        onChange={(e) => setAddress(e.target.value)}
+        onKeyDown={(e) => e.key === "Enter" && handleJoin()}
+      />
+      <VStack gap={2} align="stretch">
+        <Button {...btnProps} onClick={handleHost}>
+          Host
+        </Button>
+        <Button {...btnProps} onClick={handleJoin}>
+          Join
+        </Button>
+      </VStack>
+      <Button {...btnProps} onClick={SendMessage}>
+        Send
+      </Button>
+      <Button {...btnProps} onClick={handleSendAudio}>
+        Send Audio {fileToSend ? "📁" : "🚫"}
+      </Button>
+    </VStack>
+  );
 }
