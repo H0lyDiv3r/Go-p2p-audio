@@ -9,6 +9,7 @@ import (
 	"os"
 	"p2p-mpv/player"
 	"syscall"
+	"time"
 
 	"github.com/libp2p/go-libp2p"
 	"github.com/libp2p/go-libp2p/core/host"
@@ -18,11 +19,12 @@ import (
 )
 
 type Stream struct {
-	ctx         context.Context
-	node        host.Host
-	guestIDs    peer.ID
-	hostID      peer.ID
-	cancelAudio context.CancelFunc
+	ctx                 context.Context
+	node                host.Host
+	guestIDs            peer.ID
+	hostID              peer.ID
+	cancelAudio         context.CancelFunc
+	cancelAudioListener context.CancelFunc
 }
 
 type Control struct {
@@ -137,28 +139,71 @@ func (s *Stream) Join(a string) error {
 
 	})
 
-	s.node.SetStreamHandler("/audio/1.0.0", func(s network.Stream) {
+	s.node.SetStreamHandler("/audio/1.0.0", func(ns network.Stream) {
+		fmt.Println("audio handler fired, times:", time.Now())
+		if s.cancelAudioListener != nil {
+			fmt.Println("context exists cancelling")
+			s.cancelAudioListener()
+		}
+
+		pipePath := fmt.Sprintf("/tmp/mpv_send_pipe_%d", time.Now().UnixNano())
+		os.Remove(pipePath)
+		syscall.Mkfifo(pipePath, 0600)
+
+		listenContext, cancel := context.WithCancel(s.ctx)
+		s.cancelAudioListener = cancel
+		fmt.Println("new context created, already cancelled?", listenContext.Err())
+
 		go func() {
-			defer s.Close()
-
-			pipePath := "/tmp/mpv_listen-pipe"
-			os.Remove(pipePath)
-			syscall.Mkfifo(pipePath, 0600)
-
+			defer ns.Close()
 			defer os.Remove(pipePath)
 
-			player.PlayerInstance.LoadMusic(pipePath, false)
+			// pipePath := "/tmp/mpv_listen-pipe"
+			// err := os.Remove(pipePath)
+			// if err != nil {
+			// 	fmt.Println("deleting file failed", err)
+			// }
+			// syscall.Mkfifo(pipePath, 0600)
+
+			_, err = player.PlayerInstance.LoadMusic(pipePath, false)
+			if err != nil {
+				fmt.Println("failed to load audio from pipe")
+				return
+			}
 
 			pipeCh := openPipe(pipePath)
 
+			fmt.Println("pipe channel created")
 			pipe := <-pipeCh
 			if pipe == nil {
 				fmt.Println("there is no pipes")
+				return
 			}
+			fmt.Println("pipe is created but idk what we are doing here")
+			defer pipe.Close()
 
-			_, err := io.Copy(pipe, s)
-			if err != nil {
-				fmt.Println("there has been an error", err)
+			buf := make([]byte, 32*1024)
+			for {
+				select {
+				case <-listenContext.Done():
+
+					fmt.Println("listen context closed. song interrupted", pipe)
+					// pipe.Close()
+					// os.Remove(pipePath)
+					return
+				default:
+					n, err := ns.Read(buf)
+					if n > 0 {
+						pipe.Write(buf[:n])
+					}
+					if err != nil {
+						fmt.Println("error listening", err)
+						// handle Error
+						// pipe.Close()
+						// os.Remove(pipePath)
+						return
+					}
+				}
 			}
 		}()
 	})
@@ -199,7 +244,7 @@ func (s *Stream) SendMessage() {
 }
 
 func (s *Stream) SendAudio(url string) {
-
+	fmt.Println("SendAudio called:", url, time.Now())
 	if s.cancelAudio != nil {
 		s.cancelAudio()
 	}
@@ -214,7 +259,9 @@ func (s *Stream) SendAudio(url string) {
 	}
 
 	//create pipe file for audio
-	pipePath := "/tmp/mpv_send_pipe"
+
+	pipePath := fmt.Sprintf("/tmp/mpv_send_pipe_%d", time.Now().UnixNano())
+
 	os.Remove(pipePath)
 	syscall.Mkfifo(pipePath, 0600)
 
@@ -222,6 +269,7 @@ func (s *Stream) SendAudio(url string) {
 	if err != nil {
 		fmt.Errorf("error starting an audio stream: %v", err)
 	}
+	fmt.Println("audio stream opened to guest:", time.Now())
 
 	// wait for pipe.
 
@@ -234,23 +282,32 @@ func (s *Stream) SendAudio(url string) {
 
 	// start sending audio
 	go func() {
-		// defer os.Remove(pipePath)
-		// defer pipe.Close()
-		// defer audioStream.Close()
-		// defer f.Close()
 		tee := io.TeeReader(f, audioStream)
+		buf := make([]byte, 32*1024)
 		for {
 			select {
 			case <-audioContext.Done():
+				pipe.Close()
+				audioStream.Close()
+				f.Close()
+				os.Remove(pipePath)
 				fmt.Println("song is being interrupted")
 				return
 			default:
-				_, err := io.Copy(pipe, tee)
-				if err != nil {
-					fmt.Println("there has been an error", err)
+
+				n, err := tee.Read(buf)
+				if n > 0 {
+					pipe.Write(buf[:n])
 				}
-				fmt.Println("playback finished")
-				return
+				// _, err := io.Copy(pipe, tee)
+				if err != nil {
+					pipe.Close()
+					audioStream.Close()
+					f.Close()
+					os.Remove(pipePath)
+					fmt.Println("there has been an error", err)
+					return
+				}
 			}
 		}
 	}()
