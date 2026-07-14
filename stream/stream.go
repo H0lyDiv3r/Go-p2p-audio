@@ -68,13 +68,6 @@ func (s *Stream) Host() error {
 	})
 
 	//control and audio streams will go here
-	s.node.SetStreamHandler("/chat/1.0.0", func(stream network.Stream) {
-		defer stream.Close()
-		reader := bufio.NewReader(stream)
-		msg, _ := reader.ReadString('\n')
-		fmt.Println("Guest says:", msg)
-	})
-
 	s.node.SetStreamHandler("/control/1.0.0", func(s network.Stream) {
 		defer s.Close()
 		var action Control
@@ -158,13 +151,6 @@ func (s *Stream) Join(a string) error {
 			defer ns.Close()
 			defer os.Remove(pipePath)
 
-			// pipePath := "/tmp/mpv_listen-pipe"
-			// err := os.Remove(pipePath)
-			// if err != nil {
-			// 	fmt.Println("deleting file failed", err)
-			// }
-			// syscall.Mkfifo(pipePath, 0600)
-
 			_, err = player.PlayerInstance.LoadMusic(pipePath, false)
 			if err != nil {
 				fmt.Println("failed to load audio from pipe")
@@ -186,10 +172,7 @@ func (s *Stream) Join(a string) error {
 			for {
 				select {
 				case <-listenContext.Done():
-
 					fmt.Println("listen context closed. song interrupted", pipe)
-					// pipe.Close()
-					// os.Remove(pipePath)
 					return
 				default:
 					n, err := ns.Read(buf)
@@ -198,9 +181,6 @@ func (s *Stream) Join(a string) error {
 					}
 					if err != nil {
 						fmt.Println("error listening", err)
-						// handle Error
-						// pipe.Close()
-						// os.Remove(pipePath)
 						return
 					}
 				}
@@ -259,10 +239,7 @@ func (s *Stream) SendAudio(url string) {
 	}
 
 	//create pipe file for audio
-
 	pipePath := fmt.Sprintf("/tmp/mpv_send_pipe_%d", time.Now().UnixNano())
-
-	os.Remove(pipePath)
 	syscall.Mkfifo(pipePath, 0600)
 
 	audioStream, err := s.node.NewStream(s.ctx, s.guestIDs, "/audio/1.0.0")
@@ -272,7 +249,6 @@ func (s *Stream) SendAudio(url string) {
 	fmt.Println("audio stream opened to guest:", time.Now())
 
 	// wait for pipe.
-
 	pipeCh := openPipe(pipePath)
 	player.PlayerInstance.LoadMusic(pipePath, false)
 	pipe := <-pipeCh
@@ -299,7 +275,6 @@ func (s *Stream) SendAudio(url string) {
 				if n > 0 {
 					pipe.Write(buf[:n])
 				}
-				// _, err := io.Copy(pipe, tee)
 				if err != nil {
 					pipe.Close()
 					audioStream.Close()
