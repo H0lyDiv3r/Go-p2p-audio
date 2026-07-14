@@ -18,11 +18,11 @@ import (
 )
 
 type Stream struct {
-	ctx      context.Context
-	node     host.Host
-	guestIDs peer.ID
-	hostID   peer.ID
-	pipe     *os.File
+	ctx         context.Context
+	node        host.Host
+	guestIDs    peer.ID
+	hostID      peer.ID
+	cancelAudio context.CancelFunc
 }
 
 type Control struct {
@@ -117,23 +117,6 @@ func (s *Stream) Join(a string) error {
 	}
 	knock.Close()
 
-	pipePath := "/tmp/mpv_listen_pipe"
-
-	syscall.Mkfifo(pipePath, 0600)
-	// defer os.Remove(pipePath)
-
-	player.PlayerInstance.LoadMusic(pipePath, false)
-
-	pipeCh := openPipe(pipePath)
-
-	pipe := <-pipeCh
-	if pipe == nil {
-		return fmt.Errorf("there is an error here cant open pipe")
-	}
-
-	s.pipe = pipe
-	// defer pipe.Close()
-
 	s.node.SetStreamHandler("/chat/1.0.0", func(stream network.Stream) {
 		defer stream.Close()
 		reader := bufio.NewReader(stream)
@@ -157,6 +140,22 @@ func (s *Stream) Join(a string) error {
 	s.node.SetStreamHandler("/audio/1.0.0", func(s network.Stream) {
 		go func() {
 			defer s.Close()
+
+			pipePath := "/tmp/mpv_listen-pipe"
+			os.Remove(pipePath)
+			syscall.Mkfifo(pipePath, 0600)
+
+			defer os.Remove(pipePath)
+
+			player.PlayerInstance.LoadMusic(pipePath, false)
+
+			pipeCh := openPipe(pipePath)
+
+			pipe := <-pipeCh
+			if pipe == nil {
+				fmt.Println("there is no pipes")
+			}
+
 			_, err := io.Copy(pipe, s)
 			if err != nil {
 				fmt.Println("there has been an error", err)
@@ -201,6 +200,13 @@ func (s *Stream) SendMessage() {
 
 func (s *Stream) SendAudio(url string) {
 
+	if s.cancelAudio != nil {
+		s.cancelAudio()
+	}
+
+	audioContext, cancel := context.WithCancel(s.ctx)
+	s.cancelAudio = cancel
+
 	f, err := os.Open(url)
 	if err != nil {
 		fmt.Println("Failed to open audio file:", err)
@@ -209,6 +215,7 @@ func (s *Stream) SendAudio(url string) {
 
 	//create pipe file for audio
 	pipePath := "/tmp/mpv_send_pipe"
+	os.Remove(pipePath)
 	syscall.Mkfifo(pipePath, 0600)
 
 	audioStream, err := s.node.NewStream(s.ctx, s.guestIDs, "/audio/1.0.0")
@@ -232,14 +239,21 @@ func (s *Stream) SendAudio(url string) {
 		// defer audioStream.Close()
 		// defer f.Close()
 		tee := io.TeeReader(f, audioStream)
-		_, err := io.Copy(pipe, tee)
-
-		if err != nil {
-			fmt.Println("there has been an error", err)
+		for {
+			select {
+			case <-audioContext.Done():
+				fmt.Println("song is being interrupted")
+				return
+			default:
+				_, err := io.Copy(pipe, tee)
+				if err != nil {
+					fmt.Println("there has been an error", err)
+				}
+				fmt.Println("playback finished")
+				return
+			}
 		}
-		fmt.Println("playback finished")
 	}()
-
 }
 
 func openPipe(pipePath string) chan *os.File {
