@@ -18,6 +18,6 @@ export function SendMessage() {
   return window['go']['stream']['Stream']['SendMessage']();
 }
 
-export function StartUp(arg1) {
-  return window['go']['stream']['Stream']['StartUp'](arg1);
+export function StartUp(arg1, arg2) {
+  return window['go']['stream']['Stream']['StartUp'](arg1, arg2);
 }

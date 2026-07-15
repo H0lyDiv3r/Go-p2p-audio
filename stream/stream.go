@@ -1,7 +1,6 @@
 package stream
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -20,6 +19,7 @@ import (
 
 type Stream struct {
 	ctx                 context.Context
+	player              *player.Player
 	node                host.Host
 	guestIDs            peer.ID
 	hostID              peer.ID
@@ -36,8 +36,9 @@ func NewStream() *Stream {
 	return &Stream{}
 }
 
-func (s *Stream) StartUp(ctx context.Context) {
+func (s *Stream) StartUp(ctx context.Context, p *player.Player) {
 	s.ctx = ctx
+	s.player = p
 }
 
 func (s *Stream) Host() error {
@@ -68,14 +69,9 @@ func (s *Stream) Host() error {
 	})
 
 	//control and audio streams will go here
-	s.node.SetStreamHandler("/control/1.0.0", func(s network.Stream) {
-		defer s.Close()
-		var action Control
-		err := json.NewDecoder(s).Decode(&action)
-		if err != nil {
-			fmt.Errorf("failed to decode control signal: %v", err)
-		}
-		fmt.Println(action)
+	s.node.SetStreamHandler("/control/1.0.0", func(ns network.Stream) {
+		defer ns.Close()
+		s.handleControls(ns)
 	})
 
 	return nil
@@ -112,24 +108,9 @@ func (s *Stream) Join(a string) error {
 	}
 	knock.Close()
 
-	s.node.SetStreamHandler("/chat/1.0.0", func(stream network.Stream) {
-		defer stream.Close()
-		reader := bufio.NewReader(stream)
-		msg, _ := reader.ReadString('\n')
-		fmt.Println("Guest says:", msg)
-	})
-
-	s.node.SetStreamHandler("/control/1.0.0", func(s network.Stream) {
-		defer s.Close()
-
-		var control Control
-		err := json.NewDecoder(s).Decode(&control)
-		if err != nil {
-			fmt.Errorf("there has been an error decoding: %v", err)
-		}
-
-		fmt.Println("decoded control", control)
-
+	s.node.SetStreamHandler("/control/1.0.0", func(ns network.Stream) {
+		defer ns.Close()
+		s.handleControls(ns)
 	})
 
 	s.node.SetStreamHandler("/audio/1.0.0", func(ns network.Stream) {
@@ -151,7 +132,7 @@ func (s *Stream) Join(a string) error {
 			defer ns.Close()
 			defer os.Remove(pipePath)
 
-			_, err = player.PlayerInstance.LoadMusic(pipePath, false)
+			_, err = s.player.LoadMusic(pipePath, false)
 			if err != nil {
 				fmt.Println("failed to load audio from pipe")
 				return
@@ -209,8 +190,10 @@ func (s *Stream) SendMessage() {
 	defer stream.Close()
 
 	signal := Control{
-		Action:  "pause",
-		Payload: "pay up b word",
+		Action: "pause",
+		Payload: struct {
+			Value string `json:"value"`
+		}{Value: "hello"},
 	}
 
 	fmt.Println("excuse me im about to send a signal", signal)
@@ -250,7 +233,7 @@ func (s *Stream) SendAudio(url string) {
 
 	// wait for pipe.
 	pipeCh := openPipe(pipePath)
-	if _, err := player.PlayerInstance.LoadMusic(pipePath, false); err != nil {
+	if _, err := s.player.LoadMusic(pipePath, false); err != nil {
 		fmt.Println("failed to open pipe", err)
 	}
 	pipe := <-pipeCh
@@ -302,5 +285,23 @@ func openPipe(pipePath string) chan *os.File {
 		pipeCh <- pipe
 	}()
 	return pipeCh
+
+}
+
+func (s *Stream) handleControls(ns network.Stream) {
+
+	var control Control
+	err := json.NewDecoder(ns).Decode(&control)
+	if err != nil {
+		fmt.Errorf("there has been an error decoding: %v", err)
+	}
+	switch control.Action {
+	case "pause":
+		fmt.Println("toggling play")
+		s.player.TogglePlay()
+		return
+	default:
+		fmt.Println("unrecognized")
+	}
 
 }
