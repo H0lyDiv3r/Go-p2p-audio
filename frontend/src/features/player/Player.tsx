@@ -18,6 +18,8 @@ import VolumeControl from "../../components/controls/VolumeControl";
 import PlaybackRateControl from "../../components/controls/PlaybackRateControl";
 import { FileInput } from "./FileInput";
 import { getNeutral } from "@/utils";
+import { useCentralStore } from "@/store";
+import { SendAudio } from "../../../wailsjs/go/stream/Stream";
 
 interface PlayerProps {
   onFileLoad: (path: string) => void;
@@ -37,6 +39,9 @@ export function Player({ onFileLoad }: PlayerProps) {
   const [loop, setLoop] = useState(0);
   const [shuffle, setShuffle] = useState(false);
   const lastTickRef = useRef<number>(Date.now());
+
+
+  const connectionStatus = useCentralStore((state)=>state.connectionStatus)
 
   // Optimistic position ticker (client-side, scaled by speed).
   useEffect(() => {
@@ -94,7 +99,11 @@ export function Player({ onFileLoad }: PlayerProps) {
     setDuration(0);
     setPaused(false);
     lastTickRef.current = Date.now();
-    LoadMusic(path, false);
+    // LoadMusic(path, false);
+
+    if (connectionStatus.connected && connectionStatus.isHost) {
+      SendAudio(path)
+    }
   }
 
   async function handleTogglePlay() {

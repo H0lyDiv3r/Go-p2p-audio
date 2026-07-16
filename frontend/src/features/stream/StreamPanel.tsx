@@ -2,6 +2,7 @@ import { useState } from "react";
 import { VStack, Input, Button, Text } from "@chakra-ui/react";
 import { Host, Join, SendMessage, SendAudio } from "../../../wailsjs/go/stream/Stream";
 import { getNeutral } from "@/utils";
+import { useCentralStore } from "@/store";
 
 interface StreamPanelProps {
   fileToSend?: string;
@@ -9,9 +10,12 @@ interface StreamPanelProps {
 
 export function StreamPanel({ fileToSend }: StreamPanelProps) {
   const [address, setAddress] = useState("");
+  const handleSetConnectionStatus = useCentralStore((state)=>state.setConnectionStatus)
 
-  function handleHost() {
-    Host();
+  const handleHost = async () => {
+    Host().then(() => {
+      handleSetConnectionStatus({connected:true,isHost:true})
+    })
   }
 
   function handleJoin() {
