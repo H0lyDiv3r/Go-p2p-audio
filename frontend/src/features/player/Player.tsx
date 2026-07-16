@@ -18,7 +18,10 @@ import VolumeControl from "../../components/controls/VolumeControl";
 import PlaybackRateControl from "../../components/controls/PlaybackRateControl";
 import { FileInput } from "./FileInput";
 import { getNeutral } from "@/utils";
+<<<<<<< HEAD
 import { useCentralStore } from "@/store";
+=======
+>>>>>>> f5ce61a (committing to fix state management)
 import { SendAudio } from "../../../wailsjs/go/stream/Stream";
 
 interface PlayerProps {

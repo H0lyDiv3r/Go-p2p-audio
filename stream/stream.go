@@ -25,6 +25,7 @@ type Stream struct {
 	hostID              peer.ID
 	cancelAudio         context.CancelFunc
 	cancelAudioListener context.CancelFunc
+	isHost              bool
 }
 
 type Control struct {
@@ -294,14 +295,24 @@ func (s *Stream) handleControls(ns network.Stream) {
 	err := json.NewDecoder(ns).Decode(&control)
 	if err != nil {
 		fmt.Errorf("there has been an error decoding: %v", err)
+		return
 	}
 	switch control.Action {
-	case "pause":
+	case "togglePlay":
 		fmt.Println("toggling play")
 		s.player.TogglePlay()
 		return
+	case "toggleMute":
+		return
+	case "setVolume":
+		return
+	case "setPosition":
+		return
+	case "setPlayerStatus":
+		return
 	default:
-		fmt.Println("unrecognized")
+		fmt.Println("HEY! im not that kind of player")
+		return
 	}
 
 }
