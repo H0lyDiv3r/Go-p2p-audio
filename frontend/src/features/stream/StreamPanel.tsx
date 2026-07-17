@@ -1,6 +1,11 @@
 import { useState } from "react";
-import { VStack, Input, Button, Text } from "@chakra-ui/react";
-import { Host, Join, SendMessage, SendAudio } from "../../../wailsjs/go/stream/Stream";
+import { VStack, Input, Button, Text, Box } from "@chakra-ui/react";
+import {
+  Host,
+  Join,
+  SendControlSignal,
+  SendAudio,
+} from "../../../wailsjs/go/stream/Stream";
 import { getNeutral } from "@/utils";
 import { useCentralStore } from "@/store";
 
@@ -10,13 +15,16 @@ interface StreamPanelProps {
 
 export function StreamPanel({ fileToSend }: StreamPanelProps) {
   const [address, setAddress] = useState("");
-  const handleSetConnectionStatus = useCentralStore((state)=>state.setConnectionStatus)
+  const handleSetConnectionStatus = useCentralStore(
+    (state) => state.setConnectionStatus,
+  );
+  const connectionStatus = useCentralStore((state) => state.connectionStatus);
 
   const handleHost = async () => {
     Host().then(() => {
-      handleSetConnectionStatus({connected:true,isHost:true})
-    })
-  }
+      handleSetConnectionStatus({ connected: true, isHost: true });
+    });
+  };
 
   function handleJoin() {
     const addr = address.trim();
@@ -39,13 +47,20 @@ export function StreamPanel({ fileToSend }: StreamPanelProps) {
 
   return (
     <VStack gap={2.5} align="stretch" w="280px">
-      <Text
-        fontSize="13px"
-        color={getNeutral("dark", 300)}
-        textAlign="center"
-      >
-        Stream
-      </Text>
+      <Box>
+        {connectionStatus.connected ? (
+          <Text>
+            {connectionStatus.isHost ? (
+              <Text>Hosting</Text>
+            ) : (
+              <Text>Online</Text>
+            )}
+          </Text>
+        ) : (
+          <Text>Offline</Text>
+        )}
+      </Box>
+
       <Input
         size="sm"
         bg={getNeutral("dark", 800)}
@@ -70,12 +85,6 @@ export function StreamPanel({ fileToSend }: StreamPanelProps) {
           Join
         </Button>
       </VStack>
-      <Button {...btnProps} onClick={SendMessage}>
-        Send
-      </Button>
-      <Button {...btnProps} onClick={handleSendAudio}>
-        Send Audio {fileToSend ? "📁" : "🚫"}
-      </Button>
     </VStack>
   );
 }

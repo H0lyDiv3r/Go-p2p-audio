@@ -66,3 +66,22 @@ export namespace player {
 
 }
 
+export namespace stream {
+	
+	export class Control {
+	    Action: string;
+	    Payload: any;
+	
+	    static createFrom(source: any = {}) {
+	        return new Control(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.Action = source["Action"];
+	        this.Payload = source["Payload"];
+	    }
+	}
+
+}
+

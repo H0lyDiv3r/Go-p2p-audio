@@ -14,8 +14,8 @@ export function SendAudio(arg1) {
   return window['go']['stream']['Stream']['SendAudio'](arg1);
 }
 
-export function SendMessage() {
-  return window['go']['stream']['Stream']['SendMessage']();
+export function SendControlSignal(arg1) {
+  return window['go']['stream']['Stream']['SendControlSignal'](arg1);
 }
 
 export function StartUp(arg1, arg2) {

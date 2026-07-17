@@ -18,11 +18,11 @@ import VolumeControl from "../../components/controls/VolumeControl";
 import PlaybackRateControl from "../../components/controls/PlaybackRateControl";
 import { FileInput } from "./FileInput";
 import { getNeutral } from "@/utils";
-<<<<<<< HEAD
 import { useCentralStore } from "@/store";
-=======
->>>>>>> f5ce61a (committing to fix state management)
-import { SendAudio } from "../../../wailsjs/go/stream/Stream";
+import {
+  SendAudio,
+  SendControlSignal,
+} from "../../../wailsjs/go/stream/Stream";
 
 interface PlayerProps {
   onFileLoad: (path: string) => void;
@@ -43,8 +43,7 @@ export function Player({ onFileLoad }: PlayerProps) {
   const [shuffle, setShuffle] = useState(false);
   const lastTickRef = useRef<number>(Date.now());
 
-
-  const connectionStatus = useCentralStore((state)=>state.connectionStatus)
+  const connectionStatus = useCentralStore((state) => state.connectionStatus);
 
   // Optimistic position ticker (client-side, scaled by speed).
   useEffect(() => {
@@ -81,8 +80,21 @@ export function Player({ onFileLoad }: PlayerProps) {
       }
     });
 
+    EventsOn(
+      "MPV:TOGGLE_PLAY",
+      (data: { paused: boolean; position: number }) => {
+        setPaused(data.paused);
+        setPos(position);
+      },
+    );
+
+    EventsOn("MPV:TOGGLE_MUTE", (data: { muted: boolean }) => {
+      setMuted(data.muted);
+    });
+
     return () => {
       EventsOff("MPV:FILE_LOADED");
+      EventsOff("MPV:TOGGLE_PLAY");
       EventsOff("MPV:END");
     };
   }, []);
@@ -102,29 +114,39 @@ export function Player({ onFileLoad }: PlayerProps) {
     setDuration(0);
     setPaused(false);
     lastTickRef.current = Date.now();
-    // LoadMusic(path, false);
 
     if (connectionStatus.connected && connectionStatus.isHost) {
-      SendAudio(path)
+      SendAudio(path);
+    } else {
+      LoadMusic(path, false);
     }
   }
 
-  async function handleTogglePlay() {
+  const handleTogglePlay = async () => {
     try {
-      const r = await TogglePlay();
-      const d = r.data;
-      setPaused(d.paused);
-      setPos(d.position);
-      lastTickRef.current = Date.now();
+      TogglePlay().then((r) => {
+        const d = r.data;
+        setPaused(d.paused);
+        setPos(d.position);
+        SendControlSignal({
+          Action: "togglePlay",
+          Payload: {
+            paused: true,
+            position: position,
+          },
+        });
+      });
     } catch (_) {}
-  }
+  };
 
-  async function handleToggleMute() {
+  const handleToggleMute = async () => {
     try {
-      const r = await ToggleMute();
-      setMuted(r.data.muted);
+      ToggleMute().then((r) => {
+        setMuted(r.data.muted);
+        SendControlSignal({Action:"toggleMute",Payload:""})
+      });
     } catch (_) {}
-  }
+  };
 
   function handleVolume(v: number) {
     setVol(v);
@@ -148,9 +170,7 @@ export function Player({ onFileLoad }: PlayerProps) {
   }
 
   const displayTitle =
-    title ||
-    currentFile.split("/").pop()?.split("\\").pop() ||
-    "unknown";
+    title || currentFile.split("/").pop()?.split("\\").pop() || "unknown";
   const displayArtist = artist || "unknown";
 
   return (
@@ -244,7 +264,11 @@ export function Player({ onFileLoad }: PlayerProps) {
             overflow={"hidden"}
             gap={2}
           >
-            <PlaybackRateControl small={false} speed={speed} onSpeed={handleSpeed} />
+            <PlaybackRateControl
+              small={false}
+              speed={speed}
+              onSpeed={handleSpeed}
+            />
             <VolumeControl
               small
               volume={volume}

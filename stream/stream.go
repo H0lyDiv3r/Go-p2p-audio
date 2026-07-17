@@ -15,6 +15,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/multiformats/go-multiaddr"
+	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 type Stream struct {
@@ -174,7 +175,7 @@ func (s *Stream) Join(a string) error {
 
 }
 
-func (s *Stream) SendMessage() {
+func (s *Stream) SendControlSignal(signal Control) {
 	target := s.guestIDs
 	if target == "" {
 		target = s.hostID
@@ -189,13 +190,6 @@ func (s *Stream) SendMessage() {
 		return
 	}
 	defer stream.Close()
-
-	signal := Control{
-		Action: "pause",
-		Payload: struct {
-			Value string `json:"value"`
-		}{Value: "hello"},
-	}
 
 	fmt.Println("excuse me im about to send a signal", signal)
 
@@ -299,10 +293,52 @@ func (s *Stream) handleControls(ns network.Stream) {
 	}
 	switch control.Action {
 	case "togglePlay":
+
 		fmt.Println("toggling play")
-		s.player.TogglePlay()
+		res, err := s.player.TogglePlay()
+		if err != nil {
+			fmt.Println("failed to toggle play")
+		}
+
+		r, ok := res.Data.(struct {
+			Paused   bool    `json:"paused"`
+			Position float64 `json:"position"`
+		})
+
+		if !ok {
+			fmt.Println("failed to assert type i guess")
+			return
+		}
+
+		runtime.EventsEmit(s.ctx, "MPV:TOGGLE_PLAY", struct {
+			Paused   bool    `json:"paused"`
+			Position float64 `json:"position"`
+		}{
+			Paused:   r.Paused,
+			Position: r.Position,
+		})
 		return
 	case "toggleMute":
+		fmt.Println("muting")
+		res, err := s.player.ToggleMute()
+		if err != nil {
+			fmt.Println("failed to toggle mute", err)
+			return
+		}
+
+		r, ok := res.Data.(struct {
+			Muted bool `json:"muted"`
+		})
+
+		if !ok {
+			fmt.Println("failed to assert type i guess")
+			return
+		}
+		runtime.EventsEmit(s.ctx, "MPV:TOGGLE_MUTE", struct {
+			Muted bool `json:"muted"`
+		}{
+			Muted: r.Muted,
+		})
 		return
 	case "setVolume":
 		return
