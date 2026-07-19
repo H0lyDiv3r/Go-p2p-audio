@@ -11,6 +11,7 @@ import Speedometer25, {
   Speedometer50,
   Speedometer75,
 } from "@/assets/speedometer/SpeedoMeter";
+import { SendControlSignal } from "../../../wailsjs/go/stream/Stream";
 
 const SliderControl: any = Slider.Control;
 const SliderTrack: any = Slider.Track;
@@ -44,6 +45,12 @@ const PlaybackRateControl = ({
   const handlePlaybackRate = (value: number) => {
     SetSpeed(Math.min(Math.max(0.25, value), 2)).then((res) => {
       onSpeed(res.data.speed);
+      SendControlSignal({
+        Action: "setSpeed",
+        Payload: {
+          speed:res.data.speed
+        }
+      })
     });
   };
   const handleScroll = (e: any) => {

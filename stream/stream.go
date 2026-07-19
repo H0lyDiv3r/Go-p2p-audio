@@ -340,11 +340,62 @@ func (s *Stream) handleControls(ns network.Stream) {
 			Muted: r.Muted,
 		})
 		return
-	case "setVolume":
-		return
+
+	//probably shouldnt sync volume
+	// case "setVolume":
+	// 	fmt.Println("setting volume", control.Payload)
+	// 	pl := control.Payload.(map[string]interface{})
+
+	// 	fmt.Println("aaaaaaaaaaaaaaaaaaaaa", int(pl["volume"].(float64)))
+
+	// 	res, err := s.player.SetVolume(int(pl["volume"].(float64)))
+	// 	if err != nil {
+	// 		fmt.Println("failed to set volume")
+	// 		return
+	// 	}
+
+	// 	r, ok := res.Data.(struct {
+	// 		Volume int64 `json:"volume"`
+	// 	})
+	// 	if !ok {
+	// 		fmt.Println("type assertion failed")
+	// 		return
+	// 	}
+
+	// 	fmt.Println("sending volume", r.Volume)
+
+	// 	runtime.EventsEmit(s.ctx, "MPV:SET_VOLUME", struct {
+	// 		Volume int64 `json:"volume"`
+	// 	}{
+	// 		Volume: r.Volume,
+	// 	})
+	// 	return
 	case "setPosition":
 		return
 	case "setPlayerStatus":
+
+		return
+	case "setSpeed":
+
+		pl := control.Payload.(map[string]interface{})
+
+		res, err := s.player.SetSpeed(pl["speed"].(float64))
+		if err != nil {
+			fmt.Println("failed to set speed", err)
+			return
+		}
+		r, ok := res.Data.(struct {
+			Speed int64 `json:"speed"`
+		})
+		if !ok {
+			fmt.Println("failed to type assert")
+			return
+		}
+		runtime.EventsEmit(s.ctx, "MPV:SET_VOLUME", struct {
+			Speed int64 `json:"speed"`
+		}{
+			Speed: r.Speed,
+		})
 		return
 	default:
 		fmt.Println("HEY! im not that kind of player")

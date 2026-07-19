@@ -3,6 +3,7 @@ import { SetVolume } from "../../../wailsjs/go/player/Player";
 import { ChakraIcon } from "../ChackraIcon";
 import { getNeutral } from "@/utils";
 import { TbVolume, TbVolumeOff } from "react-icons/tb";
+import { SendControlSignal } from "../../../wailsjs/go/stream/Stream";
 
 const SliderControl: any = Slider.Control;
 const SliderTrack: any = Slider.Track;
@@ -32,6 +33,12 @@ const VolumeControl = ({
   const handleVolume = (value: any) => {
     SetVolume(Math.max(Math.min(Number(value), 100), 0)).then((res) => {
       onVolume(res.data.volume);
+      SendControlSignal({
+        Action: "setVolume",
+        Payload: {
+          volume: res.data.volume,
+        },
+      });
     });
   };
   const handleMute = () => {

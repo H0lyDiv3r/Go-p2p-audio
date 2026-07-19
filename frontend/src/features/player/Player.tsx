@@ -84,18 +84,24 @@ export function Player({ onFileLoad }: PlayerProps) {
       "MPV:TOGGLE_PLAY",
       (data: { paused: boolean; position: number }) => {
         setPaused(data.paused);
-        setPos(position);
+        setPos(data.position);
       },
     );
+    EventsOn("MPV:SET_SPEED", (data: { speed: number }) => {
+      setSpd(data.speed)
+    })
+    //maybe muting shouldnt be muted
+    // EventsOn("MPV:TOGGLE_MUTE", (data: { muted: boolean }) => {
+    //   setMuted(data.muted);
+    // });
 
-    EventsOn("MPV:TOGGLE_MUTE", (data: { muted: boolean }) => {
-      setMuted(data.muted);
-    });
+    // EventsOn("MPV:SET_VOLUME", (data: { volume: number }) => {
+    //   console.log("setting audio to",volume)
+    //   setVol(data.volume)
+    // })
 
     return () => {
-      EventsOff("MPV:FILE_LOADED");
-      EventsOff("MPV:TOGGLE_PLAY");
-      EventsOff("MPV:END");
+      EventsOff("MPV:FILE_LOADED","MPV:TOGGLE_PLAY","MPV:TOGGLE_MUTE","MPV:END");
     };
   }, []);
 
@@ -148,11 +154,11 @@ export function Player({ onFileLoad }: PlayerProps) {
     } catch (_) {}
   };
 
-  function handleVolume(v: number) {
+  const handleVolume = (v: number) => {
     setVol(v);
   }
 
-  function handleSpeed(s: number) {
+  const handleSpeed = (s: number) => {
     setSpd(s);
   }
 
